@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ALL_CATEGORIES, CategoryFilter } from './components/CategoryFilter'
 import { CursorTrail } from './components/CursorTrail'
 import { Sparkle, StarfieldBackground } from './components/decorations'
@@ -20,9 +20,24 @@ const participantNames = configuredParticipants.map(({ name }) => name)
 const categoryOrder = [...new Set(problems.map((p) => p.category))]
 const RECENTLY_COMPLETED_DISPLAY_MS = 1500
 const tabs = [
-  { id: 'tracker', label: 'NeetCode 150' },
-  { id: 'weekly-plan', label: 'Weekly Plan' },
+  { id: 'tracker', label: 'NeetCode 150', hash: '#neetcode-150' },
+  { id: 'weekly-plan', label: 'Weekly Plan', hash: '#weekly-plan' },
 ] as const
+type TabId = (typeof tabs)[number]['id']
+
+function subscribeToHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
+function getActiveTab(): TabId {
+  return tabs.find(({ hash }) => hash === window.location.hash)?.id ?? 'tracker'
+}
+
+function selectTab(id: TabId) {
+  const tab = tabs.find((entry) => entry.id === id)
+  if (tab && getActiveTab() !== id) window.location.hash = tab.hash
+}
 
 interface ParticipantError {
   participantName: string
@@ -30,7 +45,7 @@ interface ParticipantError {
 }
 
 function App() {
-  const [activeTab, setActiveTab] = useState<(typeof tabs)[number]['id']>('tracker')
+  const activeTab = useSyncExternalStore(subscribeToHash, getActiveTab)
   const [progress, setProgress] = useState(() => readGitHubProgress(cacheKey, participantNames))
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<ParticipantError[]>([])
@@ -158,9 +173,9 @@ function App() {
               aria-controls={`panel-${id}`}
               tabIndex={activeTab === id ? 0 : -1}
               className="font-display min-h-10 rounded-full border border-lavender/20 bg-night-card px-4 text-sm font-semibold text-slate-300 hover:bg-lavender/10 focus-visible:outline-2 focus-visible:outline-lavender aria-selected:border-lavender/40 aria-selected:bg-lavender/15 aria-selected:text-lavender"
-              onClick={() => setActiveTab(id)}
+              onClick={() => selectTab(id)}
               onKeyDown={(event) => {
-                let nextTab: (typeof tabs)[number]['id']
+                let nextTab: TabId
                 switch (event.key) {
                   case 'Home':
                     nextTab = tabs[0].id
@@ -176,7 +191,7 @@ function App() {
                     return
                 }
                 event.preventDefault()
-                setActiveTab(nextTab)
+                selectTab(nextTab)
                 document.getElementById(`tab-${nextTab}`)?.focus()
               }}
             >
