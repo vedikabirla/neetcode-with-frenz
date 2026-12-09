@@ -98,6 +98,8 @@ export interface Podcast {
   description?: string
   source: string
   url: string
+  /** Human-readable runtime, e.g. "46:01". */
+  duration?: string
   /** Only set when the source allows iframe embedding (e.g. Spotify, YouTube) — most share links (e.g. NotebookLM) don't. */
   embedUrl?: string
 }

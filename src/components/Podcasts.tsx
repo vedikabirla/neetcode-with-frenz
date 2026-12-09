@@ -8,7 +8,10 @@ function PodcastCard({ podcast }: { podcast: Podcast }) {
     <article aria-label={podcast.title} className="rounded-2xl border border-lavender/20 bg-night-card p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-mint uppercase">{podcast.source}</p>
+          <p className="text-xs font-semibold tracking-wide text-mint uppercase">
+            {podcast.source}
+            {podcast.duration && ` · ${podcast.duration}`}
+          </p>
           <h3 className="font-display mt-1 text-lg font-bold text-slate-50">{podcast.title}</h3>
           {podcast.description && <p className="mt-1 text-sm text-slate-300">{podcast.description}</p>}
         </div>
