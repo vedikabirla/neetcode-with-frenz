@@ -4,6 +4,7 @@ import { CursorTrail } from './components/CursorTrail'
 import { Sparkle, StarfieldBackground } from './components/decorations'
 import { ProblemTable } from './components/ProblemTable'
 import { ProgressSummary } from './components/ProgressSummary'
+import { SystemDesignFlashcards } from './components/SystemDesignFlashcards'
 import { WeeklyPlan } from './components/WeeklyPlan'
 import { participants } from './data/participants'
 import problemsData from './data/problems.json'
@@ -22,6 +23,7 @@ const RECENTLY_COMPLETED_DISPLAY_MS = 1500
 const tabs = [
   { id: 'tracker', label: 'NeetCode 150', hash: '#neetcode-150' },
   { id: 'weekly-plan', label: 'Weekly Plan', hash: '#weekly-plan' },
+  { id: 'flashcards', label: 'Flashcards', hash: '#flashcards' },
 ] as const
 type TabId = (typeof tabs)[number]['id']
 
@@ -175,17 +177,20 @@ function App() {
               className="font-display min-h-10 rounded-full border border-lavender/20 bg-night-card px-4 text-sm font-semibold text-slate-300 hover:bg-lavender/10 focus-visible:outline-2 focus-visible:outline-lavender aria-selected:border-lavender/40 aria-selected:bg-lavender/15 aria-selected:text-lavender"
               onClick={() => selectTab(id)}
               onKeyDown={(event) => {
+                const currentIndex = tabs.findIndex((tab) => tab.id === id)
                 let nextTab: TabId
                 switch (event.key) {
                   case 'Home':
                     nextTab = tabs[0].id
                     break
                   case 'End':
-                    nextTab = tabs[1].id
+                    nextTab = tabs[tabs.length - 1].id
                     break
                   case 'ArrowLeft':
+                    nextTab = tabs[(currentIndex - 1 + tabs.length) % tabs.length].id
+                    break
                   case 'ArrowRight':
-                    nextTab = id === tabs[0].id ? tabs[1].id : tabs[0].id
+                    nextTab = tabs[(currentIndex + 1) % tabs.length].id
                     break
                   default:
                     return
@@ -237,6 +242,9 @@ function App() {
         </section>
         <section id="panel-weekly-plan" role="tabpanel" aria-labelledby="tab-weekly-plan" hidden={activeTab !== 'weekly-plan'}>
           <WeeklyPlan participants={participants} />
+        </section>
+        <section id="panel-flashcards" role="tabpanel" aria-labelledby="tab-flashcards" hidden={activeTab !== 'flashcards'}>
+          <SystemDesignFlashcards />
         </section>
       </main>
     </div>

@@ -1,0 +1,227 @@
+{
+  "id": "acid-transactions",
+  "title": "ACID and Transactions",
+  "description": "Transactional guarantees, isolation levels, concurrency anomalies, and how distributed systems approximate ACID at scale.",
+  "subtopics": [
+    {
+      "id": "acid-fundamentals",
+      "title": "ACID Fundamentals",
+      "description": "What each guarantee actually means, and the mechanisms (WAL, MVCC, checkpoints) that implement them.",
+      "cards": [
+        {
+          "id": "acid-af-01",
+          "question": "What does each letter in ACID actually guarantee, in one sentence each?",
+          "answer": "Atomicity: a transaction's operations all happen or none do. Consistency: a transaction can only move the database from one valid state to another, per its constraints/invariants. Isolation: concurrent transactions appear to run as if one at a time (to a degree set by the isolation level). Durability: once committed, a transaction's effects survive crashes.",
+          "explanation": "A frequent trap is treating 'Consistency' in ACID as the same concept as 'Consistency' in CAP — they aren't. ACID consistency is about application-defined invariants (a foreign key must reference a real row, a balance can't go negative) being preserved; CAP consistency is about all nodes/replicas seeing the same data at the same time. Conflating the two is one of the most common interview mistakes."
+        },
+        {
+          "id": "acid-af-02",
+          "question": "Why is atomicity specifically about multi-step operations, and what mechanism makes a multi-statement transaction atomic under the hood?",
+          "answer": "Atomicity matters once a logical operation spans multiple statements (debit account A, credit account B) — without it, a crash mid-transaction could apply half the operation. It's implemented via the write-ahead/undo log: the database records enough to roll back any partially-applied transaction on crash recovery, and only marks changes visible after a commit record is durably written.",
+          "explanation": "InnoDB keeps an undo log so an uncommitted or rolled-back transaction's changes can be reverted; Postgres uses its WAL plus MVCC visibility rules so uncommitted rows are simply invisible to other transactions until commit. 'Atomic' doesn't mean instantaneous — it means the all-or-nothing outcome is guaranteed even across a crash."
+        },
+        {
+          "id": "acid-af-03",
+          "question": "Give a concrete example of an ACID 'Consistency' violation the database would reject, versus one it cannot catch.",
+          "answer": "DB-enforced: inserting an order with a `customer_id` that violates a foreign key constraint — rejected automatically. Not caught: an application bug that credits a bonus to the wrong account — syntactically and referentially valid, but logically wrong.",
+          "explanation": "ACID consistency only protects invariants you've actually encoded as database constraints (foreign keys, check constraints, unique constraints, triggers). It is not a general correctness guarantee — most business logic correctness still depends on application code being right."
+        },
+        {
+          "id": "acid-af-04",
+          "question": "How is durability actually achieved, and why isn't 'the transaction committed' automatically the same as 'the data survived a power loss'?",
+          "answer": "Durability is achieved by flushing the WAL commit record to persistent storage (e.g. an `fsync()` call) before acknowledging the commit. If a database only writes to an OS page cache or a disk's volatile write cache without forcing a flush, a power loss can lose 'committed' data.",
+          "explanation": "`fsync()` performance is a major latency cost, which is why high-throughput systems sometimes offer a relaxed-durability mode (e.g. Postgres's `synchronous_commit = off`, or group commit batching) that trades a small durability window for throughput. Cloud block storage and SSD firmware write caches have also caused real durability bugs when `fsync` wasn't honored correctly."
+        },
+        {
+          "id": "acid-af-05",
+          "question": "What's the difference between a 'commit' and a 'checkpoint,' and why do databases need both?",
+          "answer": "A commit marks a specific transaction's changes as durable and visible. A checkpoint periodically flushes recently modified in-memory pages to disk and records a point from which the log no longer needs replaying on recovery — it's about bounding recovery time, not transaction correctness.",
+          "explanation": "Without checkpoints, crash recovery would need to replay the entire WAL history since the database started, making recovery time unbounded as the database runs longer. Checkpointing trades ongoing I/O overhead for a bounded, predictable recovery time."
+        },
+        {
+          "id": "acid-af-06",
+          "question": "What is MVCC (Multi-Version Concurrency Control), and what problem does it solve that locking alone doesn't?",
+          "answer": "MVCC lets readers see a consistent snapshot without blocking writers (and vice versa), by keeping multiple versions of each row and giving each transaction a view of the version valid at its start. This avoids classic reader-writer lock contention.",
+          "explanation": "Postgres, MySQL/InnoDB, and Oracle all use MVCC-style approaches. The trade-off: old row versions must be kept around until no transaction can still need them, creating cleanup work (Postgres's VACUUM reclaims dead tuples; without regular vacuuming, table bloat and even transaction ID wraparound can cause serious production incidents)."
+        },
+        {
+          "id": "acid-af-07",
+          "question": "What's the difference between a full transaction rollback and a 'rollback to savepoint,' and when would you use the latter?",
+          "answer": "A full rollback undoes the entire transaction. A savepoint marks a point within a transaction, letting you roll back only to that point while keeping earlier work in the same transaction intact.",
+          "explanation": "Savepoints handle partial failures inside a larger transaction — e.g. an optional step that might fail (a non-critical side-effect insert) without aborting the whole transaction. They're underused and underknown, making them a good 'depth' answer on transaction control."
+        },
+        {
+          "id": "acid-af-08",
+          "question": "A candidate says 'ACID means the database prevents all data corruption.' What's wrong with this framing?",
+          "answer": "ACID guarantees are specifically about transaction execution semantics (all-or-nothing, isolated, durable, invariant-preserving within the DB's own constraints) — not a blanket guarantee against application logic bugs, hardware issues beyond checksums, or operator error (e.g. an accidental `DELETE` without a `WHERE` clause, which is itself a perfectly valid, atomic, durable transaction).",
+          "explanation": "This overclaiming is a common misconception worth correcting. ACID is a narrow, precise set of guarantees about transaction behavior relative to concurrency and crashes — treating it as 'my data is always correct' leads to under-investing in application-level validation, backups, and operational safeguards."
+        }
+      ]
+    },
+    {
+      "id": "isolation-levels",
+      "title": "Isolation Levels & Concurrency Anomalies",
+      "description": "Dirty reads, phantoms, write skew, and the mechanisms (locking, MVCC, SSI) used to prevent each.",
+      "cards": [
+        {
+          "id": "acid-il-01",
+          "question": "What is a 'dirty read,' and which isolation level is the only one that permits it?",
+          "answer": "A dirty read happens when a transaction reads a row another transaction has modified but not yet committed — if that transaction rolls back, the first read data that never really existed. Only Read Uncommitted permits dirty reads.",
+          "explanation": "Read Uncommitted is rarely used in practice precisely because dirty reads are dangerous — it mostly exists for approximate analytical queries where you explicitly accept reading in-flight data for speed and would never use it where correctness matters."
+        },
+        {
+          "id": "acid-il-02",
+          "question": "What is a 'non-repeatable read,' and which standard isolation level is the minimum that prevents it?",
+          "answer": "A non-repeatable read happens when a transaction reads the same row twice and gets different values, because another transaction committed a change in between. Read Committed does NOT prevent this — Repeatable Read is the minimum level that does.",
+          "explanation": "Read Committed only guarantees you never see uncommitted data; it says nothing about a row changing between two reads in the same transaction, because each statement gets its own fresh snapshot. Repeatable Read fixes this by giving the whole transaction one consistent snapshot from its start."
+        },
+        {
+          "id": "acid-il-03",
+          "question": "What is a 'phantom read,' and how is it different from a non-repeatable read?",
+          "answer": "A phantom read happens when a transaction re-runs the same range query and gets a different SET of rows, because another transaction inserted or deleted matching rows — as opposed to a non-repeatable read, which is about an existing row's value changing.",
+          "explanation": "Preventing non-repeatable reads (locking/snapshotting existing rows) doesn't automatically prevent phantoms (new rows appearing that match a predicate) — true phantom prevention requires predicate/range locking, which is why some databases' 'Repeatable Read' still allows phantom-like behavior unless you go to full Serializable."
+        },
+        {
+          "id": "acid-il-04",
+          "question": "List the four standard SQL isolation levels from weakest to strongest, and the anomaly each newly prevents.",
+          "answer": "Read Uncommitted (prevents nothing) → Read Committed (prevents dirty reads) → Repeatable Read (also prevents non-repeatable reads) → Serializable (also prevents phantom reads, behaving as if transactions ran one at a time).",
+          "explanation": "Postgres's default is Read Committed. MySQL/InnoDB's default is Repeatable Read, and InnoDB's Repeatable Read also prevents phantom reads for most cases via gap-locking/next-key locking — stronger than the SQL standard strictly requires at that level, a good 'gotcha' detail to mention."
+        },
+        {
+          "id": "acid-il-05",
+          "question": "What is 'write skew,' and why can it occur even at Snapshot Isolation / Repeatable Read, requiring Serializable to fully prevent?",
+          "answer": "Write skew happens when two transactions each read overlapping data, decide based on what they read, and write to DIFFERENT rows in a way that violates an invariant spanning both — because neither write directly conflicts with the other, snapshot-based isolation doesn't detect it.",
+          "explanation": "Classic example: a hospital requires at least one doctor on call. Alice and Bob are both on call; each independently checks 'is at least one other doctor on call?' (yes), and each goes off call. Both read a true precondition and wrote to their own row — no row-level conflict exists, yet the invariant breaks. True Serializable isolation (e.g. serializable snapshot isolation, which tracks read-write dependencies, not just write-write conflicts) is required to catch this."
+        },
+        {
+          "id": "acid-il-06",
+          "question": "What's the difference between 'Snapshot Isolation' and SQL-standard 'Serializable,' and why do people conflate them?",
+          "answer": "Snapshot Isolation gives each transaction a consistent view as of its start, preventing dirty/non-repeatable reads and most phantoms — but still permits write skew. Serializable additionally guarantees the outcome is equivalent to SOME serial execution, ruling out write skew too.",
+          "explanation": "The conflation happens because many databases historically labeled their snapshot-isolation implementation as 'Serializable.' Postgres explicitly distinguishes them: its 'Repeatable Read' is actually snapshot isolation, and it offers a true Serializable level (serializable snapshot isolation, SSI) as a separate, stricter option."
+        },
+        {
+          "id": "acid-il-07",
+          "question": "What is a 'lost update,' and name two mechanisms databases use to prevent it.",
+          "answer": "A lost update happens when two transactions read the same value, each compute a new value from it, and the second write silently overwrites the first. Prevention: (1) atomic in-place update operators (`UPDATE ... SET balance = balance - 10` as one statement, not read-then-write), and (2) optimistic concurrency control (check a version column at write time, fail/retry if it changed).",
+          "explanation": "Pessimistic locking (`SELECT ... FOR UPDATE`) is a third option: explicitly lock the row at read time. The right choice depends on contention: atomic operators are cheapest when applicable, optimistic concurrency suits low contention (occasional retries are cheap), and pessimistic locking suits high contention (avoids wasted retry work) but risks deadlocks and reduced throughput."
+        },
+        {
+          "id": "acid-il-08",
+          "question": "How does pessimistic locking differ from optimistic concurrency control, and what's the key trade-off?",
+          "answer": "Pessimistic locking acquires a lock before reading/modifying, blocking others until release — safe under high contention, but reduces concurrency and risks deadlocks. Optimistic concurrency assumes conflicts are rare: it reads without locking, and checks at write time whether the data changed since (e.g. via a version number), retrying or failing if so.",
+          "explanation": "Under high contention, optimistic concurrency causes frequent wasted work (repeated read-compute-conflict-retry cycles), making pessimistic locking more efficient despite blocking. Under low contention, optimistic concurrency avoids lock overhead almost entirely. Many ORMs default to optimistic concurrency (a `version` column) because most records in a typical web app see low write contention."
+        },
+        {
+          "id": "acid-il-09",
+          "question": "What is a deadlock, and how do databases typically detect and resolve it rather than letting it hang forever?",
+          "answer": "A deadlock occurs when two or more transactions each hold a lock the other needs, so neither can proceed. Databases detect deadlocks via a wait-for graph among blocked transactions (checking for cycles) or a timeout, and resolve them by aborting the transaction that's done the least work.",
+          "explanation": "Application code must handle this: a deadlock victim gets an error and should retry the whole transaction (with backoff), not just resume. A good practice to avoid deadlocks is to always acquire locks (or touch rows) in a consistent order across the application, so two transactions can't form a wait cycle."
+        },
+        {
+          "id": "acid-il-10",
+          "question": "Why might a team deliberately choose a WEAKER isolation level than Serializable for a specific workload, even knowing it allows certain anomalies?",
+          "answer": "Serializable isolation (especially locking-based implementations) can significantly reduce throughput and increase latency/abort rates under contention. For workloads where the specific anomalies a weaker level allows don't matter to correctness (e.g. an analytics report that tolerates slightly stale reads), the performance gain is a legitimate, deliberate trade-off.",
+          "explanation": "Isolation level choice is a per-workload decision, not a single global setting to maximize. It's common and correct for the same database to run most OLTP traffic at Read Committed while using a stricter level or explicit locking only for specific code paths (like financial transfers) where anomalies would cause real harm."
+        }
+      ]
+    },
+    {
+      "id": "distributed-transactions",
+      "title": "Transactions in Distributed Systems",
+      "description": "2PC, Sagas, the outbox pattern, and idempotency — how distributed systems approximate atomicity across machines.",
+      "cards": [
+        {
+          "id": "acid-dt-01",
+          "question": "Why does 'ACID across multiple machines' become fundamentally harder than ACID on one machine?",
+          "answer": "On one machine, a single process directly controls memory and disk. Across machines, you must coordinate commit/abort decisions over an unreliable network, where messages can be delayed, lost, or duplicated, and machines can fail independently mid-protocol — so 'did the transaction actually commit everywhere' becomes a genuine consensus problem.",
+          "explanation": "This is the conceptual bridge from single-node ACID to distributed transactions: every distributed transaction protocol (2PC, Saga) is really a way of answering how multiple independent nodes agree on commit or abort despite network/node failures, each trading off consistency, availability, and latency differently."
+        },
+        {
+          "id": "acid-dt-02",
+          "question": "Walk through Two-Phase Commit (2PC), and name its single biggest weakness.",
+          "answer": "Phase 1 (prepare): a coordinator asks all participants 'can you commit?'; each locks resources and replies yes/no. Phase 2 (commit/abort): if all said yes, the coordinator tells everyone to commit; otherwise abort. Biggest weakness: if the coordinator crashes after phase 1 but before sending phase 2 decisions, participants are left blocked, holding locks, unable to independently decide — a 'blocking protocol.'",
+          "explanation": "This is why 2PC is often avoided at scale: participants can hold locks for an unbounded time waiting for a coordinator that may never come back, hurting availability. 3PC addresses the blocking problem with an added phase but still doesn't fully solve it under partitions and is rarely used; modern systems instead use consensus (Raft/Paxos) for coordinator durability, or avoid cross-node ACID transactions entirely."
+        },
+        {
+          "id": "acid-dt-03",
+          "question": "What is the Saga pattern, and how does it fundamentally differ from 2PC in what guarantee it provides?",
+          "answer": "A Saga breaks a distributed transaction into a sequence of local transactions, each with a corresponding compensating action. If a later step fails, previously completed steps are undone via their compensations — rather than true atomicity, you get eventual consistency, with intermediate partially-applied states visible.",
+          "explanation": "The key trade-off: Sagas sacrifice true isolation — other parts of the system may observe the intermediate state (e.g. a travel booking saga where the flight is booked but the hotel booking later fails and gets compensated) — in exchange for not holding distributed locks. This is why Sagas are the standard pattern in microservice architectures where 2PC's blocking cost is unacceptable."
+        },
+        {
+          "id": "acid-dt-04",
+          "question": "In a Saga, what's the difference between orchestration and choreography?",
+          "answer": "Orchestration: a central coordinator explicitly tells each participant what to do and in what order, and triggers compensations. Choreography: there's no central coordinator — services react to events published by others (via a message broker) and publish their own events, with compensation logic distributed.",
+          "explanation": "Orchestration is easier to reason about and debug (one place holds the workflow logic) but makes the coordinator a potential bottleneck and single point needing deep knowledge of every participant. Choreography scales better organizationally (services stay decoupled) but makes the overall workflow harder to trace and debug as participant count grows."
+        },
+        {
+          "id": "acid-dt-05",
+          "question": "What is the 'outbox pattern,' and what specific problem does it solve?",
+          "answer": "It solves the 'dual write' problem: when a service must both update its own database AND publish an event (e.g. to Kafka) as one logical operation, two separate writes risk one succeeding and the other failing. Fix: write the event into an 'outbox' table in the SAME local transaction as the business data change, then a separate relay process publishes outbox rows to the broker.",
+          "explanation": "This works because the outbox write and the business data write are now a single local ACID transaction (easy, same database), converting an unsafe dual-write across two systems into a safe single-system write plus an at-least-once relay. The relay's broker delivery is still at-least-once, so consumers must handle duplicates."
+        },
+        {
+          "id": "acid-dt-06",
+          "question": "Why does idempotency matter so much in distributed retry logic, and what's a standard way to implement it?",
+          "answer": "Networks can't distinguish 'the request was lost' from 'the response was lost after the request succeeded,' so safe retries must assume a request might be retried after it already succeeded. Idempotency ensures retrying produces the same end state rather than double-applying (e.g. charging twice).",
+          "explanation": "The standard implementation: an idempotency key (a client-generated unique ID per logical operation) that the server records; a repeated request with the same key returns the original result instead of re-executing. This underlies virtually every retry-safe payment API (e.g. Stripe's idempotency keys) and Saga compensation logic, since compensations themselves may need retrying."
+        },
+        {
+          "id": "acid-dt-07",
+          "question": "What does it mean that distributed systems often choose 'eventual consistency with compensations' over strict atomicity, and what's the real cost?",
+          "answer": "It means the system accepts that, for some window, different parts of a multi-service operation may be in an inconsistent intermediate state (inventory reserved but payment not confirmed), relying on compensations to correct course if a later step fails — rather than blocking everything until a single atomic decision is made everywhere.",
+          "explanation": "The real cost: application code and UX must explicitly handle the 'in-progress / pending' state (an order shown as 'processing' rather than instantly confirmed), and operators need monitoring/alerting for stuck or failed sagas needing manual intervention. This is the trade for better availability and independent service scaling without cross-service locking."
+        },
+        {
+          "id": "acid-dt-08",
+          "question": "A system uses 'exactly-once' message delivery to avoid needing idempotency. What's wrong with this plan?",
+          "answer": "True exactly-once delivery across an unreliable network isn't achievable in the general case — any system claiming 'exactly-once' is really providing at-least-once delivery plus deduplication (often idempotency keys or sequence numbers) under the hood, the same mechanism you'd build yourself.",
+          "explanation": "The right framing is always 'at-least-once delivery + idempotent processing = effectively-once outcome,' not 'the network guarantees exactly-once.' Kafka's exactly-once semantics (EOS), for instance, is implemented via idempotent producers and transactional writes across its own log, not a fundamentally different network guarantee."
+        }
+      ]
+    },
+    {
+      "id": "acid-vs-base",
+      "title": "ACID vs. BASE & NoSQL Transaction Guarantees",
+      "description": "How BASE, CAP, and scoped NoSQL transactions relate — and don't — to the classic ACID model.",
+      "cards": [
+        {
+          "id": "acid-ab-01",
+          "question": "What does BASE stand for, and how does it differ philosophically from ACID?",
+          "answer": "Basically Available, Soft state, Eventually consistent. Where ACID prioritizes strict correctness guarantees around every transaction, BASE prioritizes availability and responsiveness, accepting temporary inconsistency that converges over time.",
+          "explanation": "BASE isn't a precise technical specification the way ACID is — there's no formal 'soft state' definition the way there's a formal isolation-level hierarchy. It's better understood as a design philosophy many NoSQL/distributed systems adopt, trading strict guarantees for availability and partition tolerance, per the CAP theorem's AP side."
+        },
+        {
+          "id": "acid-ab-02",
+          "question": "How does the CAP theorem relate to the ACID vs. BASE conversation, and what's the common mistake connecting them?",
+          "answer": "CAP is about behavior during a network partition — you must choose availability or consistency. ACID/BASE is a broader philosophy about transactional guarantees generally. The mistake: treating 'NoSQL = BASE = AP' and 'SQL = ACID = CP' as a strict mapping — in reality, systems mix and match (many NoSQL systems offer tunable consistency; distributed SQL systems like Spanner are explicitly CP and ACID).",
+          "explanation": "The precise relationship: CAP constrains behavior specifically during a partition; ACID/BASE describe the general transactional model a system commits to at all times. A system can be 'CP' under CAP while still offering only eventually-consistent reads in the normal, non-partitioned case if designed that way — related concepts, but they answer different questions."
+        },
+        {
+          "id": "acid-ab-03",
+          "question": "DynamoDB supports transactions via `TransactWriteItems`. What does this guarantee, and what does it NOT provide compared to a relational transaction?",
+          "answer": "It provides atomicity and isolation across up to 100 items (or 4MB): all writes succeed or none do, and others won't see a partial result. It does NOT provide unrestricted scope: no ad-hoc multi-table JOINs inside the transaction, and strict item/size limits.",
+          "explanation": "A great example of 'scoped ACID': modern NoSQL transaction features give real atomicity/isolation guarantees, but bounded in scope and size so the underlying partitioned architecture can implement them efficiently — unbounded multi-item cross-partition transactions would reintroduce the exact coordination costs (like 2PC) NoSQL systems are designed to avoid."
+        },
+        {
+          "id": "acid-ab-04",
+          "question": "What does 'tunable consistency' mean in systems like Cassandra or DynamoDB, and why is it a better mental model than labeling the whole system 'eventually consistent'?",
+          "answer": "Tunable consistency means the consistency/availability/latency trade-off is a per-request parameter (Cassandra's ONE/QUORUM/ALL, or DynamoDB's eventually-consistent vs. strongly-consistent reads), not a single fixed property of the database as a whole.",
+          "explanation": "'Cassandra is eventually consistent' as a blanket statement misses the actual lever available: a team can choose strong consistency for critical reads (higher latency/lower availability during partitions) and eventual consistency for less critical reads, within the SAME database, request by request."
+        },
+        {
+          "id": "acid-ab-05",
+          "question": "Why can't you simply 'add ACID transactions' to a sharded NoSQL system for free, even though many now support them?",
+          "answer": "Any transaction spanning multiple shards requires cross-node coordination (locking or consensus) to guarantee atomicity and isolation, reintroducing the latency/throughput/availability costs sharding was designed to avoid. Scoped/limited transactions are the compromise that keeps the cost bounded.",
+          "explanation": "This is why DynamoDB's transactions have hard item/size limits, why Cassandra's lightweight transactions use heavier Paxos-based consensus (documented as much slower than normal writes), and why Spanner's cross-shard transactions depend on tightly synchronized global clocks (TrueTime). Distributed ACID is always a matter of degree and cost, not a binary feature."
+        },
+        {
+          "id": "acid-ab-06",
+          "question": "When would you choose a database offering only eventual consistency for a feature, and what's the litmus test?",
+          "answer": "Choose eventual consistency when the business can tolerate a short window where readers might see slightly different (but each internally valid) states, in exchange for meaningfully higher availability/lower latency. Litmus test: 'what's the actual harm if a user sees slightly stale data for up to N seconds?' — if negligible (a like count, a view count, a social feed), eventual consistency is the better engineering choice.",
+          "explanation": "Conversely, anything involving money movement, oversellable inventory, or safety-critical state usually fails that litmus test and needs strong consistency/ACID on at least the critical path, even if the rest of the system uses eventually-consistent stores. A strong answer identifies which SPECIFIC operations need strong consistency rather than making one system-wide choice."
+        }
+      ]
+    }
+  ]
+}
