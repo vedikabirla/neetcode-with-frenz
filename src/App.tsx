@@ -3,6 +3,7 @@ import { ALL_CATEGORIES, CategoryFilter } from './components/CategoryFilter'
 import { CursorTrail } from './components/CursorTrail'
 import { Sparkle, StarfieldBackground } from './components/decorations'
 import { ProblemTable } from './components/ProblemTable'
+import { Podcasts } from './components/Podcasts'
 import { ProgressSummary } from './components/ProgressSummary'
 import { SystemDesignFlashcards } from './components/SystemDesignFlashcards'
 import { WeeklyPlan } from './components/WeeklyPlan'
@@ -24,6 +25,7 @@ const tabs = [
   { id: 'tracker', label: 'NeetCode 150', hash: '#neetcode-150' },
   { id: 'weekly-plan', label: 'Weekly Plan', hash: '#weekly-plan' },
   { id: 'flashcards', label: 'Flashcards', hash: '#flashcards' },
+  { id: 'podcasts', label: 'Podcasts', hash: '#podcasts' },
 ] as const
 type TabId = (typeof tabs)[number]['id']
 
@@ -245,6 +247,9 @@ function App() {
         </section>
         <section id="panel-flashcards" role="tabpanel" aria-labelledby="tab-flashcards" hidden={activeTab !== 'flashcards'}>
           <SystemDesignFlashcards />
+        </section>
+        <section id="panel-podcasts" role="tabpanel" aria-labelledby="tab-podcasts" hidden={activeTab !== 'podcasts'}>
+          <Podcasts />
         </section>
       </main>
     </div>
