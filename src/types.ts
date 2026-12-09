@@ -90,3 +90,14 @@ export interface FlashcardTopic {
   description?: string
   subtopics: FlashcardSubtopic[]
 }
+
+export interface Podcast {
+  /** Stable across the whole podcast collection. */
+  id: string
+  title: string
+  description?: string
+  source: string
+  url: string
+  /** Only set when the source allows iframe embedding (e.g. Spotify, YouTube) — most share links (e.g. NotebookLM) don't. */
+  embedUrl?: string
+}
