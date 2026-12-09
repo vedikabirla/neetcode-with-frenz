@@ -5,5 +5,33 @@
     "description": "An AI-generated audio discussion (via Google NotebookLM) exploring how relational and non-relational databases scale, and the trade-offs between them.",
     "source": "NotebookLM",
     "url": "https://notebooklm.link.google/flufFjIOb9th"
+  },
+  {
+    "id": "why-fast-systems-crash-under-load",
+    "title": "Why Fast Systems Crash Under Load",
+    "description": "An AI-generated audio discussion (via Google NotebookLM) exploring why systems that perform well in normal conditions can fail suddenly under heavy load.",
+    "source": "NotebookLM",
+    "url": "https://notebooklm.link.google/a3ql3ByK7ZbU"
+  },
+  {
+    "id": "latency-throughput-tradeoff",
+    "title": "The Latency and Throughput Trade-Off",
+    "description": "An AI-generated audio discussion (via Google NotebookLM) exploring the relationship between latency and throughput, and how system design choices trade one for the other.",
+    "source": "NotebookLM",
+    "url": "https://notebooklm.link.google/E0t86nub3Jgk"
+  },
+  {
+    "id": "data-consistency-tradeoffs",
+    "title": "Data Consistency Trade-Offs in System Design",
+    "description": "An AI-generated audio discussion (via Google NotebookLM) exploring strong vs. eventual consistency, and how system design choices trade correctness for availability and performance.",
+    "source": "NotebookLM",
+    "url": "https://notebooklm.link.google/rkhqGiuerfIV"
+  },
+  {
+    "id": "consistency-versus-availability",
+    "title": "Consistency Versus Availability in System Design",
+    "description": "An AI-generated audio discussion (via Google NotebookLM) exploring the CAP theorem's central trade-off, and how distributed systems choose between staying consistent and staying available during a network partition.",
+    "source": "NotebookLM",
+    "url": "https://notebooklm.link.google/lNbfmDzR6kwF"
   }
 ]
