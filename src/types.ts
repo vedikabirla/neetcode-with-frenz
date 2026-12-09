@@ -24,11 +24,13 @@ export function isParticipantConfigured(
 
 export type WeeklyCategory = 'Algorithm' | 'System Design' | 'Behavioral' | 'Meeting'
 
-export interface WeeklyLink {
+export interface Link {
   label: string
   url: string
   description?: string
 }
+
+export type WeeklyLink = Link
 
 export interface WeeklyAssignment {
   /** Stable within a week, including when the assignment is edited. */
@@ -61,3 +63,30 @@ export interface AssignmentProgress {
 
 /** Week start → assignment ID → participant name. */
 export type WeeklyProgress = Record<string, Record<string, Record<string, AssignmentProgress>>>
+
+export interface Flashcard {
+  /** Stable within a subtopic, including when the card's content is edited. */
+  id: string
+  question: string
+  answer: string
+  /** Deeper explanation shown behind an expandable toggle once the card is flipped. */
+  explanation?: string
+  examples?: string[]
+  references?: Link[]
+}
+
+export interface FlashcardSubtopic {
+  /** Stable within a topic. */
+  id: string
+  title: string
+  description?: string
+  cards: Flashcard[]
+}
+
+export interface FlashcardTopic {
+  /** Stable across the whole flashcard collection. */
+  id: string
+  title: string
+  description?: string
+  subtopics: FlashcardSubtopic[]
+}

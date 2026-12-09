@@ -1,0 +1,254 @@
+{
+  "id": "sql-vs-nosql",
+  "title": "SQL vs. NoSQL",
+  "description": "Relational and non-relational database models, their internals, and how to choose between them at scale.",
+  "subtopics": [
+    {
+      "id": "relational-fundamentals",
+      "title": "Relational Database Fundamentals",
+      "description": "Tables, keys, indexes, JOINs, and the internals that make a relational engine durable and fast.",
+      "cards": [
+        {
+          "id": "sql-rf-01",
+          "question": "What makes a database 'relational,' and what is normalization for?",
+          "answer": "A relational database organizes data into tables (relations) of rows and columns, linked via keys instead of embedding related data together. Normalization structures tables to minimize redundancy and avoid update anomalies by decomposing data into smaller related tables.",
+          "explanation": "Normalization proceeds through normal forms (1NF, 2NF, 3NF, BCNF...). Each form eliminates a specific kind of redundancy: 1NF requires atomic column values, 2NF removes partial dependencies on a composite key, 3NF removes transitive dependencies between non-key columns. The trade-off is that fully normalized schemas require JOINs to reassemble related data, which costs read performance — this is why high-read systems sometimes intentionally denormalize.",
+          "examples": [
+            "Storing a customer's address once in a `customers` table and referencing it by `customer_id` from `orders`, instead of repeating the address on every order row."
+          ]
+        },
+        {
+          "id": "sql-rf-02",
+          "question": "What is a primary key vs. a foreign key, and why do foreign keys matter for data integrity?",
+          "answer": "A primary key uniquely identifies each row in a table. A foreign key is a column (or set of columns) in one table that references the primary key of another, enforcing that the referenced row actually exists.",
+          "explanation": "Foreign key constraints give you referential integrity enforced by the database engine itself — you can't insert an order with a `customer_id` that doesn't exist, and (depending on the ON DELETE rule) deleting a customer can cascade, restrict, or null out dependent rows. Without DB-enforced constraints, integrity bugs become application bugs that are easy to introduce and hard to detect."
+        },
+        {
+          "id": "sql-rf-03",
+          "question": "What's the real cost of a JOIN, and why do JOINs become a scaling bottleneck?",
+          "answer": "A JOIN requires the database to match rows across tables, typically via nested loop, hash, or merge join algorithms. Costs scale with row counts and index availability; across machines (in a sharded setup) JOINs become expensive network operations instead of in-memory ones.",
+          "explanation": "On a single machine with good indexes, JOINs are cheap — the query planner can use index lookups instead of scanning. The problem appears when tables are sharded across nodes: a JOIN now needs to either ship data between nodes ('distributed join') or denormalize ahead of time. This is a central reason horizontally sharded relational systems (e.g. Vitess, Citus) restrict or discourage cross-shard JOINs, and why NoSQL systems often push you to denormalize instead of joining at query time."
+        },
+        {
+          "id": "sql-rf-04",
+          "question": "What is a database index, and what does it cost you?",
+          "answer": "An index is an auxiliary data structure (commonly a B-tree) that lets the database find rows matching a condition without scanning the whole table. The cost is extra storage and slower writes, since every insert/update/delete must also update the index.",
+          "explanation": "A classic follow-up: 'why not index everything?' — because each index roughly adds write cost on that column, and the query planner may not even use indexes that don't match the query's filter/sort pattern. Composite index column order matters: an index on (a, b) can serve queries filtering on `a` alone or `a AND b`, but not on `b` alone."
+        },
+        {
+          "id": "sql-rf-05",
+          "question": "How does a B-tree index actually let the database avoid scanning the whole table?",
+          "answer": "A B-tree keeps keys sorted in a balanced tree of fixed-size pages, so a lookup, range scan, or ordered traversal takes O(log n) disk/page reads instead of O(n).",
+          "explanation": "Leaf nodes are linked, so a range query like `WHERE age BETWEEN 20 AND 30` walks the tree once to find the start and then scans leaf pages linearly. B+trees (used by most DB engines) are tuned for disk/SSD: each node is sized to a page (e.g. 8-16 KB) to minimize I/O round trips, and internal nodes stay in memory via the buffer pool while leaves are paged in on demand."
+        },
+        {
+          "id": "sql-rf-06",
+          "question": "What is a write-ahead log (WAL), and why do almost all durable databases use one?",
+          "answer": "A WAL is an append-only log where every change is recorded before it's applied to the actual data pages. On crash, the database replays the log to redo committed work and undo uncommitted work, guaranteeing durability without flushing every write to its final location immediately.",
+          "explanation": "Sequential appends to a log are far cheaper than random writes to data pages, so a WAL lets a database batch/defer the expensive random I/O while still promising 'once committed, never lost.' Postgres's WAL, MySQL/InnoDB's redo log, and most LSM-tree NoSQL stores (RocksDB, Cassandra's commit log) are all variations on this idea."
+        },
+        {
+          "id": "sql-rf-07",
+          "question": "Why can the same SQL query run very differently depending on data distribution?",
+          "answer": "A query optimizer chooses an execution plan (which indexes to use, join order, join algorithm) based on cost estimates derived from table statistics. The 'best' plan depends on data volume and skew, so the same query text can get a different, sometimes much worse, plan after data grows or becomes skewed.",
+          "explanation": "This is why production incidents sometimes trace back to 'stale statistics' — the optimizer thought a table was small or a column had few distinct values, chose a nested-loop join, and then the table grew 100x and the plan became catastrophically slow. `EXPLAIN ANALYZE` is the standard tool to see what plan was actually chosen and why."
+        },
+        {
+          "id": "sql-rf-08",
+          "question": "What is database federation (functional partitioning), and what does it solve that sharding doesn't?",
+          "answer": "Federation splits a database by function/domain — e.g. a `users` DB, an `orders` DB, a `payments` DB — rather than splitting one logical table's rows across machines (sharding). It reduces load and contention per database and lets each domain scale, be tuned, and fail independently.",
+          "explanation": "Federation doesn't help if a single table (like `orders`) is itself too large or too hot — that's what sharding addresses. Federation also reintroduces the cross-database JOIN problem: queries that used to join `users` and `orders` in one DB now need an application-level join or a denormalized read model. Large systems often use both: federate by domain, then shard within a domain's largest tables."
+        }
+      ]
+    },
+    {
+      "id": "nosql-data-models",
+      "title": "NoSQL Data Models",
+      "description": "Key-value, document, wide-column, and graph models — what each optimizes for and what it gives up.",
+      "cards": [
+        {
+          "id": "sql-nm-01",
+          "question": "What are the four main NoSQL data models, and what's each one actually optimized for?",
+          "answer": "Key-value (O(1) lookup by key, e.g. Redis, DynamoDB), document (flexible-schema JSON/BSON documents, e.g. MongoDB), wide-column/column-family (sparse, sorted data optimized for write-heavy/time-series data, e.g. Cassandra, Bigtable/HBase), and graph (nodes + edges optimized for traversal, e.g. Neo4j).",
+          "explanation": "The common thread: all four trade the relational model's general-purpose JOINs and strong schema for a model that matches one specific access pattern extremely well. Picking a NoSQL store means first identifying your dominant access pattern, because each model is bad at the others' strengths."
+        },
+        {
+          "id": "sql-nm-02",
+          "question": "In a key-value store, what are you actually giving up by storing opaque blobs under a key?",
+          "answer": "You give up the ability to query, filter, or index by anything other than the key itself — the database has no visibility into the value's structure. Querying by attribute requires an application-maintained secondary index, or a scan.",
+          "explanation": "This is exactly what makes key-value stores extremely fast and simple to scale (shard purely by key hash, no cross-shard query logic needed) — but it pushes real query complexity into the application layer. Redis solves part of this with richer built-in structures (hashes, sorted sets), while DynamoDB solves it with secondary indexes (GSIs/LSIs) that are themselves separately maintained, eventually-consistent-by-default projections."
+        },
+        {
+          "id": "sql-nm-03",
+          "question": "How does a document database like MongoDB differ from a key-value store, given both fetch by an ID?",
+          "answer": "A document store understands the internal structure of the stored value (JSON/BSON) and can index, query, and filter on nested fields, not just the top-level key.",
+          "explanation": "Document stores sit between key-value and relational in query power: flexible, nested, schema-optional documents plus secondary indexes on any field — but still without the unrestricted multi-table JOIN power of a relational engine (though modern MongoDB does support multi-document transactions within limits)."
+        },
+        {
+          "id": "sql-nm-04",
+          "question": "What is 'schema-on-read' vs. 'schema-on-write,' and what risk does schema-on-read introduce in production?",
+          "answer": "Schema-on-write (relational, and strict NoSQL schemas) validates structure at insert time. Schema-on-read (typical of document stores) lets you write almost anything and defers interpreting structure to query/application time.",
+          "explanation": "The risk: without enforced schema, documents can silently drift — half a `users` collection has `email: string` and half has `email: {primary, secondary}` after a code change, and nothing in the database stops that. Teams mitigate this with application-level schema validation (JSON Schema, Mongoose schemas) or migrations, effectively re-adding schema-on-write discipline on top of a schema-on-read store."
+        },
+        {
+          "id": "sql-nm-05",
+          "question": "What is a wide-column / column-family store, and why is it described as a 'sorted map of sorted maps'?",
+          "answer": "Data is organized by row key, and each row holds a sparse set of columns grouped into column families; rows are kept sorted by key, and columns within a row are also sorted (e.g. Bigtable, Cassandra, HBase).",
+          "explanation": "The 'sorted by row key' property is the key design lever: it lets you do fast range scans over row keys (e.g. all events for a device between two timestamps if the key is `deviceId#timestamp`), which is why these stores power time-series and large-scale logging/analytics systems. It also means row-key design is the single most important decision — a bad key design causes hotspotting."
+        },
+        {
+          "id": "sql-nm-06",
+          "question": "Why is Cassandra described as 'AP' in CAP terms, and what consistency knobs does it still give you?",
+          "answer": "Cassandra is a leaderless, masterless store where any replica can accept writes, prioritizing availability and partition tolerance by default. But it exposes tunable consistency via per-query consistency levels (e.g. ONE, QUORUM, ALL) on both reads and writes.",
+          "explanation": "A common trap: 'Cassandra is eventually consistent' is true only as the *default* posture — if you write with QUORUM and read with QUORUM (R+W > N), you get strong consistency for that operation at the cost of latency and reduced availability during a partition. Consistency isn't a fixed property of the system, it's a dial you set per request."
+        },
+        {
+          "id": "sql-nm-07",
+          "question": "What is a graph database optimized for that a relational database with foreign keys technically also 'can' do?",
+          "answer": "Multi-hop relationship traversal (e.g. 'friends of friends of friends') in roughly constant time per hop, because edges are stored as direct physical pointers/adjacency lists rather than requiring a JOIN per hop.",
+          "explanation": "In a relational schema, a 5-hop traversal is a 5-way self-join, and each additional hop multiplies cost combinatorially as join fan-out grows. In a native graph database (Neo4j), traversal cost is proportional to the edges actually visited, not the dataset size — called 'index-free adjacency.' Graph databases shine for social networks, fraud ring detection, and recommendations; they're a poor fit for simple tabular reporting."
+        },
+        {
+          "id": "sql-nm-08",
+          "question": "Why do most NoSQL databases avoid traditional multi-table JOINs, and how do applications compensate?",
+          "answer": "JOINs require data to be colocated or shipped across the network at query time, which conflicts with NoSQL's core goal of horizontal, shard-friendly scalability. Applications compensate by denormalizing — duplicating data at write time so each read pattern is satisfied by a single-key lookup.",
+          "explanation": "This pushes complexity from read-time (JOIN) to write-time (keeping duplicated copies in sync) — a direct consequence of the CAP/scalability trade-off. Materialized views and CQRS-style read models are the relational-world analog of this same trade."
+        },
+        {
+          "id": "sql-nm-09",
+          "question": "What is a 'hot partition' problem in a sharded or wide-column store, and how do you avoid it?",
+          "answer": "If a single partition key receives disproportionately high traffic — e.g. a monotonically increasing timestamp key, or one viral user ID — all requests for that logical partition land on one physical node, which can't scale no matter how many nodes you add.",
+          "explanation": "Mitigations: salt/shard the key (prefix with a hash bucket, `bucket#timestamp` instead of just `timestamp`), choose a higher-cardinality partition key, or spread hot writes across several physical keys and fan them back in on read. This is one of the most common real production incidents in DynamoDB/Cassandra-backed systems."
+        },
+        {
+          "id": "sql-nm-10",
+          "question": "True or false: 'NoSQL doesn't support transactions.' Why is this a misconception?",
+          "answer": "False, and increasingly outdated. Many NoSQL systems support ACID or near-ACID transactions, often scoped (single-document, single-partition, or a limited multi-item set) rather than unrestricted multi-row/multi-table like a traditional RDBMS.",
+          "explanation": "MongoDB supports multi-document ACID transactions since v4.0 (cross-shard since v4.2). DynamoDB supports transactional writes/reads across up to 100 items/4MB. Cassandra offers lightweight transactions (via Paxos) for linearizable conditional writes, not full multi-statement ACID. The right question isn't 'does it support transactions' but 'what's the scope and cost of the guarantee.'"
+        }
+      ]
+    },
+    {
+      "id": "choosing-the-right-tool",
+      "title": "SQL vs. NoSQL: Trade-offs & Decision Making",
+      "description": "Framing the decision around access patterns, flexibility, and operational reality instead of raw scale.",
+      "cards": [
+        {
+          "id": "sql-ct-01",
+          "question": "What's the one factor that should drive a SQL vs. NoSQL decision more than any other?",
+          "answer": "Your dominant access pattern and consistency requirements — not raw scale. Many 'NoSQL-scale' problems are solvable on a well-indexed, well-sharded relational database; the real driver is whether your data is naturally relational or access-pattern-shaped.",
+          "explanation": "'We need to scale' is the weakest justification for choosing NoSQL in an interview answer — modern relational databases (Postgres, MySQL with Vitess, CockroachDB) scale very large. Stronger justifications: the data model doesn't fit tables well (deeply nested/variable documents, graphs), you need flexible/evolving schema, or you have a known fixed access pattern at extreme write volume."
+        },
+        {
+          "id": "sql-ct-02",
+          "question": "Why does relational query flexibility matter long-term, and what's the cost of losing it in a NoSQL design?",
+          "answer": "A normalized relational schema lets you ask new, unanticipated questions later (ad-hoc JOINs, aggregations) without redesigning the schema. A NoSQL schema is modeled around known access patterns, so a new query shape often requires a new denormalized table, an ETL pipeline, or a separate analytics store.",
+          "explanation": "DynamoDB table design starts from 'what are my application's access patterns,' not entity relationships — extremely efficient for known patterns but brittle to new requirements. This is why many production DynamoDB systems pair it with a search/analytics system (OpenSearch, Redshift) fed by streams, specifically to recover lost flexibility."
+        },
+        {
+          "id": "sql-ct-03",
+          "question": "Give a concrete example of a system that should default to SQL, and one that should default to NoSQL — and explain why.",
+          "answer": "A banking ledger or order/payment system should default to SQL: money movement needs strong multi-row ACID transactions and referential integrity. A high-throughput IoT sensor ingestion pipeline should default to NoSQL (wide-column or key-value): writes are extremely high-volume, access is almost always 'by device + time range,' and strict cross-row transactions aren't needed.",
+          "explanation": "A strong answer names the mechanism, not just the example: the ledger needs atomic multi-row updates (debit one account, credit another, in one transaction) — exactly what ACID guarantees. The IoT pipeline needs to sustain extremely high write throughput with a simple key pattern — exactly what LSM-tree-based wide-column stores are built for."
+        },
+        {
+          "id": "sql-ct-04",
+          "question": "What is 'polyglot persistence,' and why have most large systems moved toward it?",
+          "answer": "Using multiple different databases within one system, each chosen for the sub-problem it fits best (e.g. Postgres for transactional data, Redis for caching, Elasticsearch for search, S3 for blobs, Cassandra for time-series).",
+          "explanation": "The trade-off is operational complexity: more systems to run and monitor, and data consistency across stores becomes an application-level concern (often solved with CDC/event streaming, e.g. Debezium into Kafka). Polyglot persistence is usually right at scale, but it's not free — a startup running one Postgres instance is often making the correct trade-off by NOT adopting it prematurely."
+        },
+        {
+          "id": "sql-ct-05",
+          "question": "Why is 'NoSQL has no schema' a misleading claim?",
+          "answer": "NoSQL databases don't enforce a schema at write time, but the data still has an implicit schema that application code depends on — it's just unvalidated and undocumented by the database itself.",
+          "explanation": "This 'schema debt' surfaces as painful production bugs: a field is renamed or its type changes, old documents keep the old shape, and every reader must defensively handle both forever. Mature NoSQL usage reintroduces schema discipline via application-level validation layers or schema registries (e.g. Avro schemas in Kafka)."
+        },
+        {
+          "id": "sql-ct-06",
+          "question": "Beyond pure technical fit, how do licensing and ecosystem maturity factor into a real-world database decision?",
+          "answer": "Relational databases have decades of mature tooling: ORMs, migration frameworks, BI integration, widely available operational expertise, and standardized SQL that transfers across engines. Niche NoSQL systems often have engine-specific APIs and a smaller pool of engineers with deep operational experience.",
+          "explanation": "Choosing a niche engine can mean your team becomes the world's experts in your own production incidents, because fewer people have run that specific system at your scale. It's a legitimate factor interviewers want weighed against technical fit, especially for smaller teams."
+        },
+        {
+          "id": "sql-ct-07",
+          "question": "A junior engineer says: 'We're getting slow queries, we should migrate to NoSQL.' What should a senior engineer check first?",
+          "answer": "Whether the slowness is actually a scale/data-model problem, or a missing-index / bad-query-plan / unbounded-result-set problem — the vast majority of 'slow SQL' issues are fixable with indexing, query rewriting, caching, or read replicas, without a database migration.",
+          "explanation": "Concretely: run `EXPLAIN ANALYZE`, check if the right indexes exist and are used, check for N+1 patterns, check if a cache (Redis) in front of hot reads would help, and check if a read replica would offload read traffic. A full migration is an enormous, risky, multi-month undertaking — proposing it before ruling out cheaper fixes is a red flag."
+        },
+        {
+          "id": "sql-ct-08",
+          "question": "What is a 'NewSQL' database, and what gap is it trying to close between SQL and NoSQL?",
+          "answer": "NewSQL systems (CockroachDB, Google Spanner, YugabyteDB) aim to provide the horizontal scalability and fault tolerance of NoSQL systems while keeping full SQL semantics and strong ACID transactions, including across shards.",
+          "explanation": "They typically use a distributed consensus protocol (Raft/Paxos) per shard and a global transaction coordinator for cross-shard transactions (e.g. Spanner's TrueTime for globally consistent timestamps). The trade-off is usually higher write latency than a single-node RDBMS and higher operational complexity than a simple leaderless NoSQL store — worth naming as a third option beyond the binary SQL-vs-NoSQL framing."
+        }
+      ]
+    },
+    {
+      "id": "scaling-strategies",
+      "title": "Scaling Strategies: Replication, Sharding, Federation & Denormalization",
+      "description": "The concrete techniques — and their failure modes — for scaling a database beyond one machine.",
+      "cards": [
+        {
+          "id": "sql-ss-01",
+          "question": "What's the difference between vertical and horizontal scaling for a database, and why does horizontal scaling eventually become necessary?",
+          "answer": "Vertical scaling adds more resources (CPU, RAM, faster disk) to a single machine; horizontal scaling adds more machines and splits load/data across them. Vertical scaling hits a hard ceiling (largest available machine, diminishing hardware returns), forcing horizontal scaling for very large systems.",
+          "explanation": "Vertical scaling is simpler — no distributed systems problems — so it's usually correct to max it out before taking on horizontal scaling's complexity (partitioning, distributed consistency, cross-node queries). Interviewers want to hear this ordering, not an assumption that horizontal is always the goal."
+        },
+        {
+          "id": "sql-ss-02",
+          "question": "What's the difference between leader-follower and multi-leader replication, and what does each cost you?",
+          "answer": "Leader-follower: one node accepts writes, replicates to read-only followers — simple, no write conflicts, but the leader is a single write bottleneck/point of failure. Multi-leader: multiple nodes accept writes and replicate to each other — removes the single write bottleneck but introduces write conflicts that must be resolved.",
+          "explanation": "Leader-follower is the default choice for most systems because conflict resolution is genuinely hard (last-write-wins can silently lose data; CRDTs/vector clocks add real complexity). Multi-leader setups are typically reserved for needs like multi-region active-active writes, where cross-region latency to a single leader would be unacceptable."
+        },
+        {
+          "id": "sql-ss-03",
+          "question": "In leader-follower replication, what causes 'replication lag,' and what bug does it cause if an app reads from a follower right after writing to the leader?",
+          "answer": "Replication is typically asynchronous — the follower applies the leader's write log with some delay. If a user writes and then immediately reads from a lagging follower, they see stale data, appearing as if their own write disappeared.",
+          "explanation": "This is the classic 'read-your-own-writes' problem. Mitigations: route a user's own reads to the leader for a window after they write, use synchronous replication for critical paths (at a latency cost), or track a token/timestamp and make the client wait until the follower catches up."
+        },
+        {
+          "id": "sql-ss-04",
+          "question": "What is database sharding, and what are the main strategies for choosing a shard key?",
+          "answer": "Sharding splits one logical table's rows across multiple physical machines. Strategies: range-based (shard by key range), hash-based (shard by hash(key) mod N, spreading load evenly), and directory-based (a lookup service maps keys to shards, allowing flexible rebalancing).",
+          "explanation": "Range sharding makes range queries efficient but risks hotspotting if writes cluster at one end (e.g. always-increasing IDs landing on the newest shard). Hash sharding spreads load evenly but makes range queries expensive (must fan out to every shard). Directory-based sharding adds flexibility and a new bottleneck/single point of failure in the lookup service."
+        },
+        {
+          "id": "sql-ss-05",
+          "question": "What is 'resharding,' and why is it one of the most operationally dangerous events in a sharded system's life?",
+          "answer": "Resharding redistributes data across a different number of shards as data grows unevenly or a shard becomes too hot. It's dangerous because it requires moving large amounts of live data between machines while the system keeps serving traffic, risking inconsistency or downtime.",
+          "explanation": "Consistent hashing is the standard mitigation: instead of plain `hash(key) mod N` (which remaps almost every key when N changes), it arranges shards on a hash ring so adding/removing one shard only remaps the keys adjacent to it, not the whole keyspace. This underlies DynamoDB's, Cassandra's, and many CDNs' rebalancing."
+        },
+        {
+          "id": "sql-ss-06",
+          "question": "What is denormalization, and what risk does it reintroduce that normalization was designed to eliminate?",
+          "answer": "Denormalization intentionally duplicates data to avoid expensive JOINs at read time, trading storage and write complexity for read speed. It reintroduces the update-anomaly risk: if duplicated copies aren't all updated together, the system silently develops inconsistent data.",
+          "explanation": "Example: storing a denormalized `authorName` on every blog post row to avoid a JOIN on every read. If the author changes their display name, every post row needs updating too, or old posts show the stale name. This is the core trade-off in almost every schema design interview — read performance now vs. write-time consistency risk later — and the right call depends on how often the duplicated field actually changes."
+        },
+        {
+          "id": "sql-ss-07",
+          "question": "What's the SQL tuning hierarchy — the order to try fixes before reaching for sharding or a NoSQL migration?",
+          "answer": "Roughly: (1) add/fix indexes and rewrite the query, (2) tune the query cache and connection pool, (3) add a caching layer (Redis) in front of hot reads, (4) add read replicas to offload read traffic, (5) partition/shard as a last resort when a single primary genuinely can't handle write volume.",
+          "explanation": "Each step is progressively more expensive and risky to implement and operate. A senior-level answer to 'how would you scale this database' should walk this ladder rather than jumping straight to 'shard it' — most real production scaling problems are solved at steps 1-3."
+        },
+        {
+          "id": "sql-ss-08",
+          "question": "What is a 'read replica,' and what's the key limitation that makes it unsuitable for scaling writes?",
+          "answer": "A read replica is a copy of the primary database that serves read-only queries, offloading read traffic. It doesn't help write scaling at all — every write still goes through the single primary, and replicas just copy its write stream.",
+          "explanation": "A common trap: candidates propose 'add read replicas' as a general scaling fix, but it only helps if the bottleneck is actually read traffic. If writes are the bottleneck (e.g. a write-heavy ingestion workload), you need sharding, a different storage engine, or batching/async write patterns instead."
+        },
+        {
+          "id": "sql-ss-09",
+          "question": "What is CQRS (Command Query Responsibility Segregation), and how does it relate to the SQL/NoSQL scaling conversation?",
+          "answer": "CQRS separates the write model (optimized for consistent, validated writes — often normalized relational) from the read model (one or more denormalized, query-optimized projections — often NoSQL, a cache, or a search index), kept in sync via events or change-data-capture.",
+          "explanation": "CQRS gets the best of both worlds rather than picking one database for everything: strong transactional guarantees on the write path, fast flexible reads on the query path. The cost is operational — you run and sync multiple representations of the same data, and reads are typically eventually consistent with the latest write."
+        },
+        {
+          "id": "sql-ss-10",
+          "question": "Why doesn't adding more shards linearly improve performance forever, and what starts to dominate at very large shard counts?",
+          "answer": "Coordination overhead dominates: queries touching multiple shards (fan-out queries, cross-shard transactions, rebalancing) grow more expensive as shard count increases, and operational overhead (monitoring, failover, backups across many shards) grows roughly linearly with shard count.",
+          "explanation": "Horizontal scaling isn't free scaling — it converts a vertical scaling problem into a distributed systems problem, and the complexity of coordinating many shards can itself become the new bottleneck. This is part of why picking a good shard key up front, to minimize cross-shard query need, matters so much."
+        }
+      ]
+    }
+  ]
+}
